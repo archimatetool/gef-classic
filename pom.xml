@@ -63,6 +63,11 @@
 				<configuration>
 					<timestampProvider>jgit</timestampProvider>
 					<jgit.dirtyWorkingTree>warning</jgit.dirtyWorkingTree>
+					<jgit.ignore>
+					org.eclipse.jdt.core.prefs
+					org.eclipse.pde.api.tools.prefs
+					.project
+					</jgit.ignore>
 					<sourceReferences>
 						<generate>true</generate>
 					</sourceReferences>
