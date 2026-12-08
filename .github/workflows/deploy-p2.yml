@@ -6,20 +6,30 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
+
+# Prevent concurrent pushes to gh-pages from colliding
+concurrency:
+  group: deploy-gh-pages
+  cancel-in-progress: false
 
 jobs:
-  build:
+  build-and-deploy:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout required branch
+      - name: Checkout source branch
         uses: actions/checkout@v7
         with:
           ref: archi
           fetch-depth: 0
+
+      - name: Checkout existing gh-pages
+        uses: actions/checkout@v7
+        continue-on-error: true
+        with:
+          ref: gh-pages
+          path: public
 
       - name: Set up Java
         uses: actions/setup-java@v6
@@ -30,38 +40,45 @@ jobs:
       - name: Set up Maven
         uses: stCarolas/setup-maven@v5.1
         with:
-           maven-version: 3.9.16
+          maven-version: 3.9.16
 
       - name: Build with maven
         run: mvn clean package -DskipTests -U
 
-      - name: Copy p2 repository
+      - name: Extract version and copy p2 repository
+        id: copy_p2
         run: |
-          mkdir -p public/p2
-          cp -r org.eclipse.gef.repository/target/repository/* public/p2/
+          # Sanitize branch name (e.g., replaces '/' with '-' for feature/foo)
+          SAFE_BRANCH=$(echo "${GITHUB_REF_NAME}" | tr '/' '-')
+          echo "branch=${SAFE_BRANCH}" >> $GITHUB_OUTPUT
+
+          # Get Maven version (strips -SNAPSHOT if present) + date-time + short commit SHA
+          MVN_VER=$(mvn help:evaluate -Dexpression=project.version -q -DforceStdout | sed 's/-SNAPSHOT//')
+          BUILD_ID="${MVN_VER}-$(date +'%Y%m%d-%H%M')-${GITHUB_SHA::7}"
+          echo "build_id=${BUILD_ID}" >> $GITHUB_OUTPUT
+
+          # Copy to branch-scoped immutable versioned folder
+          mkdir -p "public/p2/${SAFE_BRANCH}/${BUILD_ID}"
+          cp -r org.eclipse.gef.repository/target/repository/* "public/p2/${SAFE_BRANCH}/${BUILD_ID}/"
+
+          # Clean up .git and old index.html files so directory listings regenerate
+          rm -rf public/.git
+          find public -name "index.html" -delete
 
       - name: Generate directory listing
         uses: jayanta525/github-pages-directory-listing@v4.0.0
         with:
           FOLDER: public
 
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v5
+      - name: Deploy to gh-pages
+        uses: peaceiris/actions-gh-pages@v4
         with:
-          path: 'public'
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./public
+          keep_files: true
+          commit_message: "Deploy p2 [${{ steps.copy_p2.outputs.branch }}] ${{ steps.copy_p2.outputs.build_id }}"
 
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v5
-
-      - name: Show URL
-        run: echo "p2 Repository → https://archimatetool.github.io/gef-classic/p2/"
+      - name: Show URLs
+        run: |
+          echo "Versioned p2 → https://github.io{{ steps.copy_p2.outputs.branch }}/${{ steps.copy_p2.outputs.build_id }}/"
+          echo "Latest p2    → https://github.io{{ steps.copy_p2.outputs.branch }}/latest/"
